@@ -11,8 +11,14 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+    "black>=26.12.0",
+    "django-ty>=0.8.0",
+    "prek>=0.6.1",
     "pytest>=8.3",
     "pytest-django>=4.9",
+    "ruff",
+    "ty",
+    "ty-extended>=0.92.0",
 ]
 
 [tool.uv]
@@ -23,3 +29,17 @@ DJANGO_SETTINGS_MODULE = "config.settings"
 python_files = ["test_*.py"]
 python_classes = ["Test*"]
 python_functions = ["test_*"]
+
+[tool.ty.plugins]
+auto-discover = true
+
+[tool.ruff.lint]
+ignore = ["RUF012"]
+
+[tool.ruff.lint.isort]
+force-single-line = true
+force-sort-within-sections = true
+
+[tool.black]
+line-length = 120
+target-version = ['py311']
