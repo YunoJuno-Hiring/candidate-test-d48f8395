@@ -4,6 +4,92 @@
 
 These decisions define the Django data model for monthly billing.
 
+## Entity-Relationship Diagram
+
+The billing entities below are new. `Company`, `Freelancer`, `User`, `Contract`, and `TimesheetEntry` are existing
+entities referenced by the billing models.
+
+```mermaid
+erDiagram
+    Company ||--o{ BillingRun : has
+    User ||--o{ BillingRun : creates
+    Company ||--o{ Invoice : billed_for
+    Freelancer ||--o{ Invoice : receives
+    BillingRun ||--o{ Invoice : creates
+    Invoice ||--|{ InvoiceLineItem : contains
+    Contract ||--o{ InvoiceLineItem : gives_daily_rate
+    TimesheetEntry ||--o| InvoiceLineItem : billed_as
+    Company ||--o{ Contract : owns
+    Freelancer ||--o{ Contract : works_under
+    Contract ||--o{ TimesheetEntry : records
+
+    Company {
+        bigint id PK
+        string name
+        string billing_email
+    }
+    User {
+        bigint id PK
+    }
+    Freelancer {
+        bigint id PK
+        string name
+        bigint user_id FK
+    }
+    Contract {
+        bigint id PK
+        bigint company_id FK
+        bigint freelancer_id FK
+        decimal daily_rate
+    }
+    TimesheetEntry {
+        bigint id PK
+        bigint contract_id FK
+        date date
+        decimal hours
+        string status
+    }
+    BillingRun {
+        bigint id PK
+        date month
+        bigint company_id FK
+        bigint created_by_id FK
+        string status
+        integer invoice_count
+        datetime created_at
+        datetime completed_at
+    }
+    Invoice {
+        bigint id PK
+        bigint company_id FK
+        bigint freelancer_id FK
+        date month
+        bigint billing_run_id FK
+        decimal total
+        string delivery_status
+        datetime created_at
+        datetime updated_at
+    }
+    InvoiceLineItem {
+        bigint id PK
+        bigint invoice_id FK
+        bigint contract_id FK
+        bigint timesheet_entry_id FK,UK
+        date date
+        decimal hours
+        decimal daily_rate
+        decimal amount
+    }
+```
+
+* The unique constraint on `Invoice` is `(company_id, freelancer_id, month)`.
+* The unique line-item source relationship is represented by `timesheet_entry_id` being both a foreign key and unique.
+* Every invoice has one required `billing_run` identifying the run that created it.
+  * A run may result in zero invoices when no new timesheet entries are available to bill for.
+  * Reruns remain separate audit records and don't become parents of pre-existing invoices.
+* Every valid invoice must have at least one line item.
+  * Invoice and line-item rows must be created atomically so no empty invoice is committed.
+
 ## BillingRun
 
 - Represents one requested monthly billing operation for one company.
