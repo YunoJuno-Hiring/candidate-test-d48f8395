@@ -5,6 +5,7 @@ from django.db.models import QuerySet
 from accounts.models import Company
 
 from .models import Invoice
+from .models import InvoiceDeliveryStatus
 
 
 def list_invoices(company: Company, month_date: datetime.date) -> QuerySet[Invoice]:
@@ -27,3 +28,8 @@ def get_invoice_details(company: Company, id_: int) -> Invoice | None:
         )
     except Invoice.DoesNotExist:
         return None
+
+
+def mark_invoice_delivery_status(invoice: Invoice, sent: bool) -> None:
+    invoice.delivery_status = InvoiceDeliveryStatus.SENT if sent else InvoiceDeliveryStatus.FAILED
+    invoice.save(update_fields=["delivery_status", "updated_at"])
