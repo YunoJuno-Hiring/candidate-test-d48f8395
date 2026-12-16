@@ -1,10 +1,15 @@
+from concurrent.futures import ThreadPoolExecutor
 import datetime
 import decimal
+from threading import Barrier
 from unittest.mock import MagicMock
 from unittest.mock import patch
 
 from django.contrib.auth.models import User
+from django.db import close_old_connections
 import pytest
+from rest_framework.authtoken.models import Token
+from rest_framework.response import Response
 from rest_framework.test import APIClient
 
 from accounts.models import Company
@@ -12,6 +17,7 @@ from accounts.models import Freelancer
 from billing.models import BillingRun
 from billing.models import Invoice
 from billing.models import InvoiceDeliveryStatus
+from billing.repo import create_invoices as repo_create_invoices
 from contracts.models import Contract
 
 from .conftest import create_approved_entry
@@ -166,6 +172,70 @@ def test_rerun_is_idempotent(mock_send: MagicMock, admin_client: APIClient, acti
     invoice_model = Invoice.objects.get()
     assert invoice_model.line_items.count() == 1
     assert invoice_model.billing_run.id == invoice_original_billing_run_id
+
+
+@pytest.mark.django_db(transaction=True)
+@patch("billing.services.send_mail", return_value=1)
+def test_concurrent_billing_run_requests_generate_invoice_once(
+    mock_send: MagicMock,
+    admin_user: User,
+    active_contract: Contract,
+) -> None:
+    # Some setup specific to this concurrency test. No point in turning into fixtures because it's not being reused.
+    token, _ = Token.objects.get_or_create(user=admin_user)
+    billing_start_barrier = Barrier(2)
+
+    # Wrapper for the real repo function to create invoices
+    def synchronized_create_invoices(
+        start_date: datetime.date,
+        end_date: datetime.date,
+        company: Company,
+        billing_run: BillingRun,
+    ) -> list[Invoice]:
+        # Ensures both endpoint requests reach the real repository operation within same timeframe
+        billing_start_barrier.wait(timeout=10)
+        return repo_create_invoices(start_date, end_date, company, billing_run)
+
+    # Separate clients allow for testing distinct requests for the same billing run
+    def post_billing_run() -> Response:
+        close_old_connections()
+        try:
+            client = APIClient()
+            client.credentials(HTTP_AUTHORIZATION=f"Token {token.key}")
+            return client.post("/api/billing/runs/", {"month": "2026-04"}, format="json")
+        finally:
+            close_old_connections()
+
+    # Given there's a single approved timesheet entry in April
+    create_approved_entry(active_contract, datetime.date(2026, 4, 7))
+
+    # When two concurrent requests are made to run billing for April
+    with (
+        patch("billing.views.create_invoices", side_effect=synchronized_create_invoices),
+        ThreadPoolExecutor(max_workers=2) as executor,
+    ):
+        futures = [executor.submit(post_billing_run) for _ in range(2)]
+        responses = [future.result(timeout=20) for future in futures]
+
+    # Then both requests succeed as completed
+    assert [response.status_code for response in responses] == [200, 200]
+    assert all(response.data is not None and response.data["status"] == "completed" for response in responses)
+    # And only one of them created an invoice for the single approved timesheet
+    assert sorted(response.data["invoices_generated"] for response in responses if response.data is not None) == [0, 1]
+
+    # And in the DB, there are 2 distinct billing requests
+    assert BillingRun.objects.count() == 2
+    # And one invoice
+    assert Invoice.objects.count() == 1
+    invoice = Invoice.objects.get()
+    # And that invoice matches the expected contract details
+    assert invoice.company == active_contract.company
+    assert invoice.freelancer == active_contract.freelancer
+    assert invoice.month == datetime.date(2026, 4, 1)
+    assert invoice.total == decimal.Decimal("600.00")
+    assert invoice.line_items.count() == 1
+    # And email attempt should've only been made once (for the billing run that generated the invoice)
+    mock_send.assert_called_once()
 
 
 @pytest.mark.django_db
