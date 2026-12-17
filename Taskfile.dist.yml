@@ -6,6 +6,14 @@ tasks:
     cmds:
       - docker compose up -d
 
+  flashdb:
+    desc: Clear the database and reload migrations and seed data (destructive).
+    dir: backend
+    cmds:
+      - uv run python manage.py flush --noinput
+      - uv run python manage.py migrate --noinput
+      - uv run python manage.py seed
+
   seed:
     desc: Run backend migrations and seed the database.
     dir: backend

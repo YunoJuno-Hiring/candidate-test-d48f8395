@@ -18,6 +18,11 @@ class Contract(models.Model):
     end_date = models.DateField()
     status = models.CharField(max_length=10, choices=STATUS_CHOICES, default=STATUS_ACTIVE)
 
+    class Meta:
+        constraints = [
+            models.CheckConstraint(check=models.Q(daily_rate__gte=0), name='contract_daily_rate_nonnegative'),
+        ]
+
     def __str__(self):
         return f'{self.freelancer.name} @ {self.company.name} ({self.status})'
 
@@ -43,6 +48,9 @@ class TimesheetEntry(models.Model):
     class Meta:
         unique_together = ('contract', 'date')
         ordering = ['-date']
+        constraints = [
+            models.CheckConstraint(check=models.Q(hours__gte=0), name='timesheet_hours_nonnegative'),
+        ]
 
     def __str__(self):
         return f'{self.contract} — {self.date} ({self.hours}h, {self.status})'
